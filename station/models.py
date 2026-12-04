@@ -49,3 +49,40 @@ class Route(models.Model):
 
     def __str__(self):
         return f"{self.source} - {self.destination}"
+
+
+class TrainType(models.Model):
+    name = models.CharField(max_length=255, unique=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+
+class Train(models.Model):
+    name = models.CharField(max_length=255, unique=True)
+    cargo_num = models.PositiveIntegerField(
+        validators=[MinValueValidator(1)],
+        help_text="Number of cargos (carriages) in the train",
+    )
+    places_in_cargo = models.PositiveIntegerField(
+        validators=[MinValueValidator(1)],
+        help_text="Number of seats in each cargo (carriage)",
+    )
+    train_type = models.ForeignKey(
+        TrainType,
+        on_delete=models.PROTECT,
+        related_name="trains",
+    )
+
+    class Meta:
+        ordering = ["name"]
+
+    @property
+    def capacity(self) -> int:
+        return self.cargo_num * self.places_in_cargo
+
+    def __str__(self):
+        return self.name
