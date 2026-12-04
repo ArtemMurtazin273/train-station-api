@@ -4,6 +4,7 @@ from rest_framework import routers
 from station.views import (
     CrewViewSet,
     JourneyViewSet,
+    OrderViewSet,
     RouteViewSet,
     StationViewSet,
     TrainTypeViewSet,
@@ -17,6 +18,7 @@ router.register("train_types", TrainTypeViewSet)
 router.register("trains", TrainViewSet)
 router.register("crew", CrewViewSet)
 router.register("journeys", JourneyViewSet)
+router.register("orders", OrderViewSet)
 
 urlpatterns = [path("", include(router.urls))]
 

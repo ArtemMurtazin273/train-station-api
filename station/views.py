@@ -1,13 +1,15 @@
 from datetime import datetime
 
 from django.db.models import Count, F, ProtectedError, Q
-from rest_framework import status, viewsets
+from rest_framework import mixins, status, viewsets
 from rest_framework.exceptions import ValidationError
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from station.models import (
     Crew,
     Journey,
+    Order,
     Route,
     Station,
     Train,
@@ -20,6 +22,8 @@ from station.serializers import (
     JourneyDetailSerializer,
     JourneyListSerializer,
     JourneySerializer,
+    OrderListSerializer,
+    OrderSerializer,
     RouteDetailSerializer,
     RouteListSerializer,
     RouteSerializer,
@@ -225,3 +229,32 @@ class JourneyViewSet(ProtectedDeleteMixin, viewsets.ModelViewSet):
             return JourneyDetailSerializer
 
         return JourneySerializer
+
+
+class OrderViewSet(
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    mixins.CreateModelMixin,
+    viewsets.GenericViewSet,
+):
+    queryset = Order.objects.prefetch_related(
+        "tickets__journey__route__source",
+        "tickets__journey__route__destination",
+        "tickets__journey__train__train_type",
+    )
+    serializer_class = OrderSerializer
+    pagination_class = StandardResultsSetPagination
+    permission_classes = (IsAuthenticated,)
+
+    def get_queryset(self):
+        """Users can only see their own orders."""
+        return self.queryset.filter(user=self.request.user)
+
+    def get_serializer_class(self):
+        if self.action in ("list", "retrieve"):
+            return OrderListSerializer
+
+        return OrderSerializer
+
+    def perform_create(self, serializer):
+        serializer.save(user=self.request.user)

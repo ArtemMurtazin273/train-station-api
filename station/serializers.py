@@ -1,8 +1,12 @@
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import IntegrityError, transaction
+from django.utils import timezone
 from rest_framework import serializers
 
 from station.models import (
     Crew,
     Journey,
+    Order,
     Route,
     Station,
     Ticket,
@@ -185,3 +189,74 @@ class JourneyDetailSerializer(JourneySerializer):
             "taken_places",
             "tickets_available",
         )
+
+
+class TicketSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Ticket
+        fields = ("id", "cargo", "seat", "journey")
+
+    def validate(self, attrs):
+        data = super().validate(attrs)
+        journey = attrs["journey"]
+
+        Ticket.validate_ticket(
+            attrs["cargo"],
+            attrs["seat"],
+            journey.train,
+            serializers.ValidationError,
+        )
+        if journey.departure_time <= timezone.now():
+            raise serializers.ValidationError(
+                {
+                    "journey": "Tickets cannot be bought for a journey "
+                    "that has already departed."
+                }
+            )
+        return data
+
+
+class TicketListSerializer(TicketSerializer):
+    journey = JourneyBriefSerializer(read_only=True)
+
+
+class OrderSerializer(serializers.ModelSerializer):
+    tickets = TicketSerializer(many=True, read_only=False, allow_empty=False)
+
+    class Meta:
+        model = Order
+        fields = ("id", "tickets", "created_at")
+
+    def validate_tickets(self, tickets):
+        seen = set()
+        for ticket in tickets:
+            place = (ticket["journey"].pk, ticket["cargo"], ticket["seat"])
+            if place in seen:
+                raise serializers.ValidationError(
+                    f"Duplicate ticket in the order: cargo {place[1]}, "
+                    f"seat {place[2]}."
+                )
+            seen.add(place)
+        return tickets
+
+    def create(self, validated_data):
+        tickets_data = validated_data.pop("tickets")
+        try:
+            with transaction.atomic():
+                order = Order.objects.create(**validated_data)
+                for ticket_data in tickets_data:
+                    Ticket.objects.create(order=order, **ticket_data)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(
+                serializers.as_serializer_error(exc)
+            )
+        except IntegrityError:
+            # Another customer has just bought one of these seats
+            raise serializers.ValidationError(
+                {"tickets": "One or more selected seats are already taken."}
+            )
+        return order
+
+
+class OrderListSerializer(OrderSerializer):
+    tickets = TicketListSerializer(many=True, read_only=True)
