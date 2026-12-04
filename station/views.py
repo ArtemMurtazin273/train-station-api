@@ -1,15 +1,31 @@
-from django.db.models import ProtectedError
+from django.db.models import ProtectedError, Q
 from rest_framework import status, viewsets
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
-from station.models import Route, Station
+from station.models import Crew, Route, Station, Train, TrainType
 from station.permissions import IsAdminOrIfAuthenticatedReadOnly
 from station.serializers import (
+    CrewSerializer,
     RouteDetailSerializer,
     RouteListSerializer,
     RouteSerializer,
     StationSerializer,
+    TrainDetailSerializer,
+    TrainListSerializer,
+    TrainSerializer,
+    TrainTypeSerializer,
 )
+
+
+def params_to_ints(value: str, param_name: str) -> list[int]:
+    """Convert a comma-separated string of ids to a list of ints."""
+    try:
+        return [int(item) for item in value.split(",")]
+    except ValueError:
+        raise ValidationError(
+            {param_name: "Must be a comma-separated list of integers."}
+        )
 
 
 class ProtectedDeleteMixin:
@@ -73,3 +89,58 @@ class RouteViewSet(ProtectedDeleteMixin, viewsets.ModelViewSet):
             return RouteDetailSerializer
 
         return RouteSerializer
+
+
+class TrainTypeViewSet(ProtectedDeleteMixin, viewsets.ModelViewSet):
+    queryset = TrainType.objects.all()
+    serializer_class = TrainTypeSerializer
+    permission_classes = (IsAdminOrIfAuthenticatedReadOnly,)
+
+
+class TrainViewSet(ProtectedDeleteMixin, viewsets.ModelViewSet):
+    queryset = Train.objects.select_related("train_type")
+    serializer_class = TrainSerializer
+    permission_classes = (IsAdminOrIfAuthenticatedReadOnly,)
+
+    def get_queryset(self):
+        """Filter trains by name and / or train type ids."""
+        queryset = self.queryset
+        name = self.request.query_params.get("name")
+        train_types = self.request.query_params.get("train_type")
+
+        if name:
+            queryset = queryset.filter(name__icontains=name)
+
+        if train_types:
+            queryset = queryset.filter(
+                train_type_id__in=params_to_ints(train_types, "train_type")
+            )
+
+        return queryset
+
+    def get_serializer_class(self):
+        if self.action == "list":
+            return TrainListSerializer
+
+        if self.action == "retrieve":
+            return TrainDetailSerializer
+
+        return TrainSerializer
+
+
+class CrewViewSet(ProtectedDeleteMixin, viewsets.ModelViewSet):
+    queryset = Crew.objects.all()
+    serializer_class = CrewSerializer
+    permission_classes = (IsAdminOrIfAuthenticatedReadOnly,)
+
+    def get_queryset(self):
+        """Filter crew members by first or last name."""
+        queryset = self.queryset
+        name = self.request.query_params.get("name")
+
+        if name:
+            queryset = queryset.filter(
+                Q(first_name__icontains=name) | Q(last_name__icontains=name)
+            )
+
+        return queryset
