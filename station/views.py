@@ -1,12 +1,25 @@
-from django.db.models import ProtectedError, Q
+from datetime import datetime
+
+from django.db.models import Count, F, ProtectedError, Q
 from rest_framework import status, viewsets
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
-from station.models import Crew, Route, Station, Train, TrainType
+from station.models import (
+    Crew,
+    Journey,
+    Route,
+    Station,
+    Train,
+    TrainType,
+)
+from station.pagination import StandardResultsSetPagination
 from station.permissions import IsAdminOrIfAuthenticatedReadOnly
 from station.serializers import (
     CrewSerializer,
+    JourneyDetailSerializer,
+    JourneyListSerializer,
+    JourneySerializer,
     RouteDetailSerializer,
     RouteListSerializer,
     RouteSerializer,
@@ -144,3 +157,71 @@ class CrewViewSet(ProtectedDeleteMixin, viewsets.ModelViewSet):
             )
 
         return queryset
+
+
+class JourneyViewSet(ProtectedDeleteMixin, viewsets.ModelViewSet):
+    queryset = (
+        Journey.objects.select_related(
+            "route__source", "route__destination", "train__train_type"
+        )
+        .prefetch_related("crew")
+        .annotate(
+            tickets_available=(
+                F("train__cargo_num") * F("train__places_in_cargo")
+                - Count("tickets", distinct=True)
+            )
+        )
+        # Meta.ordering is ignored for aggregated queries, so set it here
+        .order_by("departure_time", "id")
+    )
+    serializer_class = JourneySerializer
+    permission_classes = (IsAdminOrIfAuthenticatedReadOnly,)
+    pagination_class = StandardResultsSetPagination
+
+    def get_queryset(self):
+        """Filter journeys by stations, departure date and train type."""
+        params = self.request.query_params
+        source = params.get("source")
+        destination = params.get("destination")
+        date = params.get("date")
+        train_types = params.get("train_type")
+
+        queryset = self.queryset
+
+        if self.action == "retrieve":
+            queryset = queryset.prefetch_related("tickets")
+
+        if source:
+            queryset = queryset.filter(route__source__name__icontains=source)
+
+        if destination:
+            queryset = queryset.filter(
+                route__destination__name__icontains=destination
+            )
+
+        if date:
+            try:
+                parsed_date = datetime.strptime(date, "%Y-%m-%d").date()
+            except ValueError:
+                raise ValidationError(
+                    {"date": "Invalid date. Use the YYYY-MM-DD format."}
+                )
+            queryset = queryset.filter(departure_time__date=parsed_date)
+
+        if train_types:
+            queryset = queryset.filter(
+                train__train_type_id__in=params_to_ints(
+                    train_types, "train_type"
+                )
+            )
+
+        return queryset
+
+    def get_serializer_class(self):
+        if self.action == "list":
+            return JourneyListSerializer
+
+        if self.action == "retrieve":
+            return JourneyDetailSerializer
+
+        return JourneySerializer
