@@ -1,3 +1,4 @@
+from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
@@ -86,3 +87,126 @@ class Train(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class Crew(models.Model):
+    first_name = models.CharField(max_length=255)
+    last_name = models.CharField(max_length=255)
+
+    class Meta:
+        ordering = ["last_name", "first_name"]
+        verbose_name_plural = "crew"
+
+    @property
+    def full_name(self) -> str:
+        return f"{self.first_name} {self.last_name}"
+
+    def __str__(self):
+        return self.full_name
+
+
+class Journey(models.Model):
+    route = models.ForeignKey(
+        Route,
+        on_delete=models.PROTECT,
+        related_name="journeys",
+    )
+    train = models.ForeignKey(
+        Train,
+        on_delete=models.PROTECT,
+        related_name="journeys",
+    )
+    crew = models.ManyToManyField(
+        Crew,
+        blank=True,
+        related_name="journeys",
+    )
+    departure_time = models.DateTimeField()
+    arrival_time = models.DateTimeField()
+
+    class Meta:
+        ordering = ["departure_time"]
+        verbose_name_plural = "journeys"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(
+                    arrival_time__gt=models.F("departure_time")
+                ),
+                name="journey_arrival_after_departure",
+            ),
+        ]
+
+    @staticmethod
+    def validate_times(departure_time, arrival_time, error_to_raise):
+        if (
+            departure_time
+            and arrival_time
+            and arrival_time <= departure_time
+        ):
+            raise error_to_raise(
+                {"arrival_time": "Arrival time must be after departure time."}
+            )
+
+    @classmethod
+    def _overlapping(cls, departure_time, arrival_time, exclude_pk=None):
+        """Journeys whose time range intersects the given one."""
+        journeys = cls.objects.filter(
+            departure_time__lt=arrival_time,
+            arrival_time__gt=departure_time,
+        )
+        if exclude_pk is not None:
+            journeys = journeys.exclude(pk=exclude_pk)
+        return journeys
+
+    @classmethod
+    def validate_train_is_free(
+        cls,
+        train,
+        departure_time,
+        arrival_time,
+        error_to_raise,
+        exclude_pk=None,
+    ):
+        busy = cls._overlapping(departure_time, arrival_time, exclude_pk)
+        if busy.filter(train=train).exists():
+            raise error_to_raise(
+                {
+                    "train": f"Train '{train}' is already assigned "
+                    f"to another journey in this period."
+                }
+            )
+
+    @classmethod
+    def validate_crew_is_free(
+        cls,
+        crew,
+        departure_time,
+        arrival_time,
+        error_to_raise,
+        exclude_pk=None,
+    ):
+        busy = cls._overlapping(departure_time, arrival_time, exclude_pk)
+        for member in crew:
+            if busy.filter(crew=member).exists():
+                raise error_to_raise(
+                    {
+                        "crew": f"{member.full_name} is already assigned "
+                        f"to another journey in this period."
+                    }
+                )
+
+    def clean(self):
+        Journey.validate_times(
+            self.departure_time, self.arrival_time, ValidationError
+        )
+        if self.train_id and self.departure_time and self.arrival_time:
+            Journey.validate_train_is_free(
+                self.train,
+                self.departure_time,
+                self.arrival_time,
+                ValidationError,
+                exclude_pk=self.pk,
+            )
+
+    def __str__(self):
+        return f"{self.route} ({self.departure_time:%Y-%m-%d %H:%M})"
