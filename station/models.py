@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
@@ -210,3 +211,76 @@ class Journey(models.Model):
 
     def __str__(self):
         return f"{self.route} ({self.departure_time:%Y-%m-%d %H:%M})"
+
+
+class Order(models.Model):
+    created_at = models.DateTimeField(auto_now_add=True)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="orders",
+    )
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"Order #{self.pk}"
+
+
+class Ticket(models.Model):
+    cargo = models.PositiveIntegerField()
+    seat = models.PositiveIntegerField()
+    journey = models.ForeignKey(
+        Journey,
+        on_delete=models.PROTECT,
+        related_name="tickets",
+    )
+    order = models.ForeignKey(
+        Order,
+        on_delete=models.CASCADE,
+        related_name="tickets",
+    )
+
+    class Meta:
+        ordering = ["cargo", "seat"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["journey", "cargo", "seat"],
+                name="unique_ticket_per_seat",
+            ),
+        ]
+
+    @staticmethod
+    def validate_ticket(cargo, seat, train, error_to_raise):
+        for value, name, limit_name, limit in (
+            (cargo, "cargo", "cargo_num", train.cargo_num),
+            (seat, "seat", "places_in_cargo", train.places_in_cargo),
+        ):
+            if not 1 <= value <= limit:
+                raise error_to_raise(
+                    {
+                        name: f"{name} number must be in available range: "
+                        f"(1, {limit_name}): (1, {limit})"
+                    }
+                )
+
+    def clean(self):
+        if (
+            self.journey_id
+            and self.cargo is not None
+            and self.seat is not None
+        ):
+            Ticket.validate_ticket(
+                self.cargo,
+                self.seat,
+                self.journey.train,
+                ValidationError,
+            )
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.journey} (cargo: {self.cargo}, seat: {self.seat})"
