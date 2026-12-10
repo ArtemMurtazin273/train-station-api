@@ -26,13 +26,19 @@ class Command(BaseCommand):
             try:
                 connections["default"].ensure_connection()
                 break
-            except OperationalError:
+            except OperationalError as exc:
+                # Show WHY the connection failed (wrong password, unknown
+                # host, ...) instead of hiding it behind a generic message
+                reason = (str(exc).strip().splitlines() or [""])[0]
                 if time.monotonic() >= deadline:
                     raise CommandError(
                         f"Database is unavailable after "
-                        f"{options['timeout']} seconds."
+                        f"{options['timeout']} seconds. "
+                        f"Last error: {reason}"
                     )
-                self.stdout.write("Database unavailable, waiting 1 second...")
+                self.stdout.write(
+                    f"Database unavailable ({reason}), waiting 1 second..."
+                )
                 time.sleep(1)
 
         self.stdout.write(self.style.SUCCESS("Database available!"))
