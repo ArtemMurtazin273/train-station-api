@@ -1,0 +1,9 @@
+Django==5.2.20
+djangorestframework==3.18.3
+djangorestframework-simplejwt==5.5.1
+drf-spectacular==0.30.0
+psycopg[binary]==3.3.9
+flake8==7.5.0
+flake8-quotes==3.4.0
+flake8-variables-names==0.0.6
+pep8-naming==0.15.1
